@@ -71,6 +71,31 @@
           </li>
         }
       </ul>
+
+      @if (r.suggestions && r.suggestions.length) {
+        <section class="recs">
+          <h3>How to improve</h3>
+          <p class="recs-summary">{{ r.recommendation_summary }}</p>
+          <ul class="recs-list">
+            @for (s of r.suggestions; track s.factor) {
+              <li class="rec" [attr.data-sev]="s.severity">
+                <div class="rec-head">
+                  <span class="sev sev-{{ s.severity }}">{{ s.severity }}</span>
+                  <span class="rec-label">{{ s.label }}</span>
+                </div>
+                <p class="rec-issue">{{ s.issue }}</p>
+                <p class="rec-meta"><strong>You:</strong> {{ s.your_value }} &nbsp;·&nbsp; <strong>Target:</strong> {{ s.target }}</p>
+                <p class="rec-action">{{ s.action }}</p>
+              </li>
+            }
+          </ul>
+        </section>
+      } @else if (r.recommendation_summary) {
+        <section class="recs">
+          <p class="recs-summary ok">{{ r.recommendation_summary }}</p>
+        </section>
+      }
+
       <p class="fine">{{ r.disclaimer }}</p>
     } @else if (error()) {
       <p class="error" role="alert">{{ error() }}</p>

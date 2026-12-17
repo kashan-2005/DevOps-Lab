@@ -11,6 +11,8 @@ import joblib
 import pandas as pd
 from flask import Flask, jsonify, request
 
+from recommendations import build_suggestions, summarise
+
 BASE = Path(__file__).resolve().parent
 BUNDLE = joblib.load(BASE / "models/model_bundle.joblib")
 MODEL = BUNDLE["pipeline"]
@@ -74,11 +76,15 @@ def predict():
         votes = {name: CLASSES[str(int(ensemble.le_.classes_[est.predict(transformed)[0]]))]
                  for name, est in ensemble.named_estimators_.items()}
         label = CLASSES[str(encoded)]
+        # NOVELTY: turn the prediction into actionable, explainable guidance
+        suggestions = build_suggestions(data)
         return jsonify(
             prediction=label,
             votes=votes,
             agreement=f"{sum(v == label for v in votes.values())} of {len(votes)} models",
             task=TASK,
+            suggestions=suggestions,
+            recommendation_summary=summarise(suggestions, label),
             disclaimer="Research/teaching prototype only - not a medical diagnosis.",
         )
     except (ValueError, TypeError) as exc:

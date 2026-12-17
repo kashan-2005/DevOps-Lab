@@ -2,11 +2,23 @@ import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { Observable } from 'rxjs';
 
+export interface Suggestion {
+  factor: string;
+  label: string;
+  your_value: string;
+  target: string;
+  severity: 'high' | 'medium' | 'low';
+  issue: string;
+  action: string;
+}
+
 export interface PredictionResponse {
   prediction: 'healthy' | 'diseased';
   votes: Record<string, 'healthy' | 'diseased'>;
   agreement: string;
   task: string;
+  suggestions?: Suggestion[];
+  recommendation_summary?: string;
   disclaimer?: string;
 }
 

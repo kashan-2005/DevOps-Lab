@@ -111,3 +111,55 @@ frontend/  Angular 22 app (src/app/app.ts, app.html, app.css, feature-schema.ts,
 ```
 
 Research and teaching prototype only. Not a medical device and not medical advice.
+
+## Novelty — Explainable improvement recommendations
+
+The base ensemble (Huang et al., 2022) only outputs a label (healthy / diseased)
+and the three model votes. This project extends it with an **explainable,
+personalised recommendation layer** that turns the prediction into action.
+
+After each prediction, `backend/recommendations.py` inspects only the user's
+**modifiable** lifestyle factors (BMI, blood pressure, cholesterol, glucose,
+physical activity, daily steps, sleep, screen time, sugar, water, stress,
+smoking, alcohol, exercise). Each factor is compared with an evidence-based
+healthy target (WHO / ACC-AHA / ADA-style thresholds). For every factor outside
+its target it returns a suggestion with:
+
+- the **factor** and your current value,
+- the **target** range,
+- a **severity** (high / medium / low), and
+- a concrete **action** ("what to improve and how").
+
+Suggestions are ranked so the highest-impact, most out-of-range factors appear
+first. Non-modifiable factors (age, gender, family history, income …) are never
+turned into advice.
+
+The `/predict` API response therefore gains two fields:
+
+```json
+{
+  "prediction": "diseased",
+  "votes": { "...": "..." },
+  "recommendation_summary": "7 areas to improve (4 high priority). ...",
+  "suggestions": [
+    {
+      "factor": "bmi", "label": "Body mass index",
+      "your_value": "36 kg/m²", "target": "18.5-24.9 kg/m²",
+      "severity": "high",
+      "issue": "Your body mass index is well above the healthy range.",
+      "action": "Aim to lose weight gradually ..."
+    }
+  ]
+}
+```
+
+The Angular frontend renders these under the result as colour-coded,
+priority-ordered cards.
+
+**Why it is a valid novelty:** it is deterministic and rule-based, so it needs
+no extra training and is fully explainable; it converts a black-box risk label
+into transparent, actionable, personalised guidance, which the referenced paper
+does not provide. It is covered by unit tests in
+`backend/tests/test_recommendations.py`.
+
+> Teaching/research prototype — general wellness guidance, not medical advice.
