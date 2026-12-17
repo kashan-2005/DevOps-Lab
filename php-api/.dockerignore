@@ -1,0 +1,4 @@
+tests/.cache
+*.log
+.git
+.env
