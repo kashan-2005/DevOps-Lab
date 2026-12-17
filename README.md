@@ -1,4 +1,4 @@
-# Lifestyle Health Check — Full-Stack ML with CI/CD
+# Lifestyle Health Check — Full-Stack ML with CI/CD, Docker and AWS
 
 Binary classifier (`healthy` vs `diseased`) trained on `health_lifestyle_classification.csv`
 using the ensemble method from:
@@ -6,8 +6,9 @@ using the ensemble method from:
 > Huang W., Ying T.W., Chin W.L.C. *et al.* "Application of ensemble machine learning algorithms on
 > lifestyle factors and wearables for cardiovascular risk prediction." *Scientific Reports* 12, 1033 (2022).
 
-Python **Flask** API runs the model locally; an **Angular** single-page form calls it; **GitHub Actions**
-tests the code and publishes the Angular page to **GitHub Pages** on every push to `main`.
+An **Angular** single-page form calls a **PHP** backend API, which forwards the request to a Python
+**Flask** service that runs the model. **GitHub Actions** tests each part, **Docker Compose** runs all
+three containers with one command, and the same stack is deployed on **AWS EC2**.
 
 ## Model
 
@@ -90,24 +91,89 @@ The API rejects missing or extra keys, non-numbers, out-of-range numbers and unk
 
 ## CI/CD
 
-- `.github/workflows/ci.yml` — backend pytest (Python 3.12) and Angular unit tests + build on every push / PR.
-- `.github/workflows/pages.yml` — builds Angular with `--base-href /<repo-name>/` (filled in
-  automatically) and deploys `frontend/dist/frontend/browser` to GitHub Pages with `actions/deploy-pages@v4`.
+| Workflow | Runs when | What it checks |
+|---|---|---|
+| `backend-ci.yml` | `backend/` or `php-api/` changes | PHP lint + PHP unit tests, Python pytest |
+| `frontend-ci.yml` | `frontend/` changes | Angular unit tests + production build |
+| `integration-e2e.yml` | every push / PR to `main` | builds all 3 containers with Docker Compose and tests frontend -> PHP API -> ML service |
+| `cd.yml` | after Integration E2E passes | pushes the 3 Docker images to ghcr.io |
+| `pages.yml` | every push to `main` | static Angular demo on GitHub Pages |
+
+Backend and frontend have separate workflows, so a failure is reported independently for each part;
+the integration workflow is the combined quality gate.
 
 GitHub Pages hosts only the static Angular page. It shows the notice *"Static GitHub Pages
-Demonstration - Local Flask backend required for live inference."* and disables the check button,
-because Pages cannot run Python.
+Demonstration"* and disables the check button, because Pages cannot run a backend.
+
+## Run everything with Docker (one command)
+
+Needs only Docker Desktop.
+
+```powershell
+docker compose up --build
+```
+
+or double-click `docker_start.bat`. Then open **http://localhost:8080**.
+
+```
+browser -> frontend (Angular + nginx, port 8080)
+              |  /api/...
+              v
+           php-api (PHP 8.3 + Apache, port 8000)   <- public backend API
+              |  http://ml:5000
+              v
+           ml (Python Flask: ensemble model + recommendation novelty, internal only)
+```
+
+| Container | Folder | Image | Role |
+|---|---|---|---|
+| `frontend` | `frontend/` | multi-stage: `node:22-alpine` build -> `nginx:alpine` | serves the Angular page, proxies `/api` to PHP |
+| `php-api` | `php-api/` | multi-stage: `php:8.3-cli` lint + tests -> `php:8.3-apache` | REST API: routing, CORS, input checks, forwards to the model |
+| `ml` | `backend/` | multi-stage `python:3.12-slim` | loads the trained model, returns prediction + recommendations |
+
+PHP API routes (test in a browser or Postman on port 8000):
+
+| Route | Method | Purpose |
+|---|---|---|
+| `/api/ping` | GET | PHP API is alive |
+| `/api/health` | GET | PHP API + ML service status |
+| `/api/schema` | GET | model input features |
+| `/api/metrics` | GET | cross-validation results (`docs/model_metrics.json`) |
+| `/api/predict` | POST | prediction, model votes and recommendations |
+
+Ports can be changed by copying `.env.example` to `.env`. Stop everything with `docker compose down`
+(or `docker_stop.bat`).
+
+## Deploy on AWS EC2
+
+1. Launch an **Ubuntu 24.04** EC2 instance (t3.small or larger; t2.micro is too small to build Angular),
+   20 GB disk, and download the key pair.
+2. Security Group inbound rules: **22** (SSH, My IP only) and **80** (HTTP, Anywhere).
+3. Connect with SSH and run:
+
+```bash
+sudo apt-get update && sudo apt-get install -y docker.io docker-compose-v2 git
+sudo usermod -aG docker $USER && newgrp docker
+git clone https://github.com/kashan-2005/DevOps-Lab.git && cd DevOps-Lab
+echo "WEB_PORT=80" > .env
+docker compose up -d --build
+docker compose ps
+```
+
+4. Open `http://<EC2 public IP>/` in a browser. The page calls `/api/...` on the same address, so no
+   URL has to be changed.
+5. Stop the instance after the demo so it does not cost money.
 
 ## Project layout
 
 ```
-backend/   app.py, train_model.py, make_payload.py, export_frontend_schema.py,
-           test_pipeline.py, test_api.py, test_payload.json, requirements.txt,
-           models/model_bundle.joblib, tests/test_api.py, tests/test_structure.py
+backend/   Python ML service: app.py, recommendations.py (novelty), train_model.py,
+           models/model_bundle.joblib, tests/, Dockerfile
+php-api/   PHP backend API: public/index.php (routes), src/helpers.php, tests/run.php, Dockerfile
+frontend/  Angular 22 app (src/app/...), Dockerfile, nginx.conf
 data/      sample_inputs.csv (1 row)          docs/   model_metrics.json
-frontend/  Angular 22 app (src/app/app.ts, app.html, app.css, feature-schema.ts,
-           prediction.service.ts), proxy.conf.json
-.github/workflows/  ci.yml, pages.yml
+compose.yaml, .env.example, docker_start.bat, docker_stop.bat
+.github/workflows/  backend-ci.yml, frontend-ci.yml, integration-e2e.yml, cd.yml, pages.yml
 ```
 
 Research and teaching prototype only. Not a medical device and not medical advice.
