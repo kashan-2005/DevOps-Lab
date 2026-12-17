@@ -1,0 +1,40 @@
+name: Backend CI
+
+# Runs only when backend code changes, so a backend failure is reported on its own.
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**', 'php-api/**', '.github/workflows/backend-ci.yml']
+  pull_request:
+    branches: [main]
+    paths: ['backend/**', 'php-api/**', '.github/workflows/backend-ci.yml']
+  workflow_dispatch:
+
+jobs:
+  php-api:
+    name: PHP API (lint + unit tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+      - name: Lint PHP files
+        run: |
+          for f in $(find php-api -name '*.php'); do php -l "$f"; done
+      - name: Unit tests
+        run: php php-api/tests/run.php
+
+  ml-service:
+    name: Python ML service (pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - run: python -m pip install -r backend/requirements.txt
+      # The model bundle is committed, so the model-dependent API tests run too.
+      - run: python -m pytest -q backend/tests

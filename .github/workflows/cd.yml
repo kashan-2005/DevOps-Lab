@@ -1,42 +1,36 @@
-name: CD – Build & Deploy
+name: CD - Build & Push Images
 
+# After the Integration E2E quality gate passes on main, publish the three
+# Docker images to the GitHub Container Registry (ghcr.io).
+# (The static Angular demo on GitHub Pages is deployed by pages.yml.)
 on:
-  # Only deploy after CI has passed on main
   workflow_run:
-    workflows: ["Full-stack CI"]
+    workflows: ["Integration E2E"]
     branches: [main]
     types: [completed]
-  # Allow manual trigger
   workflow_dispatch:
 
 permissions:
   contents: read
-  packages: write       # push Docker image to ghcr.io
-  pages: write          # deploy Angular to GitHub Pages
-  id-token: write       # OIDC token for Pages
+  packages: write
 
 concurrency:
   group: cd-pipeline
   cancel-in-progress: true
 
 jobs:
-  # ─────────────────────────────────────────────
-  # 1. Guard – only run when CI succeeded
-  # ─────────────────────────────────────────────
-  guard:
+  images:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
-    if: >
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
-    steps:
-      - run: echo "CI passed – starting deployment"
-
-  # ─────────────────────────────────────────────
-  # 2. Build & push backend Docker image → GHCR
-  # ─────────────────────────────────────────────
-  docker-backend:
-    needs: guard
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - name: ml
+            context: ./backend
+          - name: php-api
+            context: ./php-api
+          - name: frontend
+            context: ./frontend
     steps:
       - uses: actions/checkout@v4
 
@@ -49,49 +43,13 @@ jobs:
 
       - name: Set lower-case image name
         id: image
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/backend" >> "$GITHUB_OUTPUT"
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}/${{ matrix.name }}" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push backend image
+      - name: Build and push ${{ matrix.name }} image
         uses: docker/build-push-action@v5
         with:
-          context: ./backend
-          file: ./backend/Dockerfile
+          context: ${{ matrix.context }}
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:latest
             ${{ steps.image.outputs.name }}:${{ github.sha }}
-
-  # ─────────────────────────────────────────────
-  # 3. Deploy Angular frontend → GitHub Pages
-  # ─────────────────────────────────────────────
-  deploy-frontend:
-    needs: guard
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url }}
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: frontend/package-lock.json
-
-      - name: Install dependencies
-        run: npm ci
-        working-directory: frontend
-
-      - name: Build Angular (production)
-        run: npx ng build --configuration production --base-href /${{ github.event.repository.name }}/
-        working-directory: frontend
-
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: frontend/dist/frontend
-
-      - id: deploy
-        uses: actions/deploy-pages@v4
