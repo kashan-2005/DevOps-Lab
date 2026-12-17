@@ -20,7 +20,8 @@ export class App {
 
   readonly groups = GROUPS.map(g => ({ name: g, fields: FEATURES.filter(f => f.group === g) }));
   readonly fieldCount = FEATURES.length;
-  readonly staticDemo = !['localhost', '127.0.0.1'].includes(window.location.hostname);
+  // Only the GitHub Pages copy is static; localhost, Docker and AWS EC2 all have a live backend.
+  readonly staticDemo = window.location.hostname.endsWith('github.io');
 
   values: Record<string, string | number | null> = {};
   readonly loading = signal(false);
@@ -59,7 +60,7 @@ export class App {
     this.error.set('');
     this.result.set(null);
     if (this.staticDemo) {
-      this.error.set('Predictions run on the local Flask server. Start Flask and Angular on your computer to try it.');
+      this.error.set('This GitHub Pages copy is static. Run the Docker stack (docker compose up) to get live predictions.');
       return;
     }
     const payload: Record<string, string | number> = {};
@@ -87,7 +88,7 @@ export class App {
       error: err => {
         const detail = err.error?.details?.join('; ') || err.error?.error;
         this.error.set(err.status === 0 || err.status >= 500 && !detail
-          ? 'Cannot reach the Flask server. Check that python backend/app.py is running.'
+          ? 'Cannot reach the backend API. Check that the backend containers (or the Flask server) are running.'
           : `The server rejected the request: ${detail || err.message}`);
         this.loading.set(false);
       },

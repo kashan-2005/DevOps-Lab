@@ -1,0 +1,52 @@
+name: Integration E2E
+
+# Quality gate: builds all three containers and tests the full path
+#   frontend (nginx) -> PHP API -> Python ML service
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  e2e:
+    name: Docker Compose end-to-end
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build and start the stack
+        run: docker compose up -d --build --wait --wait-timeout 300
+
+      - name: Frontend page is served
+        run: curl -fsS http://localhost:8080/ | grep -qi "<app-root"
+
+      - name: PHP API is healthy and can reach the ML service
+        run: |
+          curl -fsS http://localhost:8000/api/health | tee health.json
+          grep -q '"status":"ok"' health.json
+          grep -q '"features":37' health.json
+
+      - name: Prediction works through the frontend proxy (full path)
+        run: |
+          curl -fsS -X POST http://localhost:8080/api/predict \
+            -H "Content-Type: application/json" \
+            --data-binary @backend/test_payload.json | tee predict.json
+          grep -Eq '"prediction":"(healthy|diseased)"' predict.json
+          grep -q '"suggestions"' predict.json
+
+      - name: Invalid input is rejected with HTTP 400
+        run: |
+          code=$(curl -s -o /dev/null -w "%{http_code}" -X POST http://localhost:8000/api/predict \
+            -H "Content-Type: application/json" -d '{"age": 40}')
+          test "$code" = "400"
+
+      - name: Container logs (only when something failed)
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Stop the stack
+        if: always()
+        run: docker compose down -v

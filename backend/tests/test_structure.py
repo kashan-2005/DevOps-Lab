@@ -14,6 +14,14 @@ REQUIRED = [
     "frontend/package.json",
     "frontend/proxy.conf.json",
     ".github/workflows/pages.yml",
+    ".github/workflows/backend-ci.yml",
+    ".github/workflows/frontend-ci.yml",
+    ".github/workflows/integration-e2e.yml",
+    "compose.yaml",
+    ".env.example",
+    "php-api/public/index.php",
+    "php-api/Dockerfile",
+    "frontend/Dockerfile",
 ]
 
 
