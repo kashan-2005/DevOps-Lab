@@ -1,0 +1,311 @@
+\documentclass[journal]{IEEEtran}
+
+\usepackage{cite}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.15}
+\usepackage[hidelinks]{hyperref}
+
+\begin{document}
+
+\title{Explainable Lifestyle Recommendations on Top of an Ensemble Health Risk Classifier with a Reproducible DevOps Deployment}
+
+\author{Muhammad Kashan Zafar%
+\thanks{M. K. Zafar is with the Department of Creative Technologies, Faculty of Computing and AI, Air University, Islamabad, Pakistan (Registration No. 232051, BSSE-F23-A).}%
+\thanks{Source code, tests, container files and this manuscript are available at \protect\url{https://github.com/kashan-2005/DevOps-Lab}.}}
+
+\markboth{DevOps Engineering Capstone Project, Fall 2026}{Zafar: Explainable Lifestyle Recommendations with a Reproducible DevOps Deployment}
+
+\maketitle
+
+\begin{abstract}
+Ensemble classifiers are widely used to predict health risk from lifestyle data, but most of them stop at a label. A person who is told ``diseased'' or ``healthy'' learns nothing about what to change. In this work we rebuild the classification stage of a published ensemble (Naive Bayes, Random Forest and a linear Support Vector Classifier joined by majority vote, with SMOTE and stratified five-fold cross-validation) on a public lifestyle dataset of 100,000 records, and we add a recommendation layer on top of it. The layer checks 16 modifiable factors of the user against public health targets and returns ranked, plain-language actions. It needs no training and every output can be traced to one rule. We report the classifier results as they are: on this dataset the ensemble reaches an AUC of 0.500, which is chance level, and we show that the cause is the data and not the pipeline. The recommendation layer does not depend on the label, so it stays useful in this situation. The second contribution is engineering. The system is split into an Angular front end, a PHP API and a Python model service, each in its own container. Three GitHub Actions workflows test the parts separately and together, Docker Compose starts the whole stack with one command, the same stack runs on an AWS EC2 instance, and an idempotent Ansible playbook configures the running containers. Anyone can repeat every step from the public repository.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Ensemble learning, explainable recommendations, health risk prediction, DevOps, continuous integration, Docker, Ansible, reproducibility.
+\end{IEEEkeywords}
+
+\section{Introduction}
+\IEEEPARstart{L}{ifestyle} factors such as physical activity, diet, sleep and smoking explain a large share of the risk of chronic disease, and they are the part of that risk a person can actually change. Risk scores such as the Framingham score \cite{dagostino2008} turned a few of these factors into a number that doctors use every day. Machine learning models extended the idea to many more inputs \cite{weng2017}, and Huang et al.\ \cite{huang2022} showed that an ensemble of simple learners trained on lifestyle and wearable data can separate people with and without cardiovascular risk markers.
+
+Two problems remain when such a model is turned into something a student or a clinic can run. The first is about what the model says. A binary label is not advice. The user wants to know which habit matters most and what a reasonable target looks like. Post-hoc explanation methods such as LIME \cite{ribeiro2016} and SHAP \cite{lundberg2017} tell us which inputs moved a prediction, but they describe the model and not the person, and their output is hard for a non-specialist to act on. Rudin \cite{rudin2019} argues that for decisions about people a transparent model is often the better choice.
+
+The second problem is about how the model is delivered. A notebook that works on one laptop is not a result that others can check. Peng \cite{peng2011} describes reproducibility as the minimum standard for computational work, and Sculley et al.\ \cite{sculley2015} show that most of the cost of a machine learning system sits outside the model code. Containers \cite{merkel2014,boettiger2015} and automated pipelines \cite{humble2010,shahin2017} are the usual answer, yet student research projects rarely include them.
+
+This paper addresses both problems in one project. Our contributions are:
+\begin{enumerate}
+\item A faithful re-implementation of the classification stage of \cite{huang2022} on a public lifestyle dataset, with an honest report of where it fails.
+\item A rule-based recommendation layer that turns each prediction into ranked actions on modifiable factors, with every threshold taken from a published guideline.
+\item A three-container system (Angular, PHP, Python) with separate and combined continuous integration, a one-command Docker Compose runtime, a public deployment on AWS EC2 and an idempotent Ansible playbook.
+\item A fully public repository from which every number in this paper can be regenerated.
+\end{enumerate}
+
+The rest of the paper is organised as follows. Section~II reviews related work. Section~III describes the data. Section~IV gives the method, including the recommendation layer. Section~V presents the system design and Section~VI the DevOps pipeline. Section~VII reports results, Section~VIII discusses them and Section~IX concludes.
+
+\section{Related Work}
+\subsection{Risk prediction from lifestyle data}
+The Framingham general cardiovascular risk profile \cite{dagostino2008} uses age, cholesterol, blood pressure, smoking and diabetes status. Weng et al.\ \cite{weng2017} compared four machine learning algorithms with an established risk score on routine clinical data of 378,256 patients and found that all four improved on it. Huang et al.\ \cite{huang2022} combined Naive Bayes, Random Forest \cite{breiman2001} and a Support Vector Classifier \cite{cortes1995} by majority vote, balanced the classes with SMOTE \cite{chawla2002} and validated with stratified five-fold cross-validation. Our baseline follows their classification stage. We do not reproduce their regression stage, because it needs a continuous calcium score that our dataset does not contain.
+
+\subsection{Explanations and recommendations}
+LIME \cite{ribeiro2016} fits a local linear model around one prediction, and SHAP \cite{lundberg2017} assigns each feature a share of the prediction based on Shapley values. Both are model-centred. Counterfactual explanations \cite{wachter2017} are closer to advice, since they state what would have to change for a different outcome, but they are found by search and can suggest changes that are impossible, for example a lower age. Our layer takes a simpler route. It ignores the model completely and compares the user's own values with fixed public health targets, so its output is stable, checkable and limited to things the user can change.
+
+\subsection{Reproducible delivery}
+Boettiger \cite{boettiger2015} showed that Docker removes most of the ``works on my machine'' failures in research code. Continuous integration and delivery practices are summarised by Humble and Farley \cite{humble2010} and reviewed by Shahin et al.\ \cite{shahin2017}. Configuration management tools such as Ansible \cite{hochstein2017} describe the desired state of a machine so that running the same description twice has no further effect. We use all three ideas together and treat the pipeline as part of the research result.
+
+\section{Dataset and Preprocessing}
+We use a public health and lifestyle survey dataset distributed on Kaggle as a single file, \texttt{health\_lifestyle\_classification.csv}. It has 100,000 records. The target column has two classes, \textit{healthy} and \textit{diseased}, and 29.9\% of the records are \textit{diseased}.
+
+Ten columns were removed before modelling. One is a row identifier. Three are constants. Three are copies or rescaled copies of the body mass index, and height and weight are already contained in it. One column of supplement dosage holds negative values and was treated as invalid. This leaves 37 input features, 20 numeric and 17 categorical. Table~\ref{tab:data} lists them by group.
+
+\begin{table}[!t]
+\caption{Input features after cleaning}
+\label{tab:data}
+\centering
+\begin{tabular}{@{}lp{5.6cm}@{}}
+\toprule
+Group & Features \\
+\midrule
+Body and clinical & age, gender, BMI, waist size, blood pressure, heart rate, cholesterol, glucose, insulin, family history \\
+Activity and sleep & physical activity, daily steps, exercise type, sleep hours, sleep quality, screen time, device usage, sunlight exposure \\
+Diet & calorie intake, sugar intake, water intake, meals per day, diet type, caffeine intake \\
+Habits and mind & smoking level, alcohol consumption, stress level, mental health score, mental health support \\
+Work and access & work hours, job type, occupation, education level, income, healthcare access, insurance, pet owner \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Numeric features are imputed with the median and standardised. Missing categorical answers are replaced by the category \textit{None}, because a blank answer for alcohol, caffeine or exercise means that the person does not take part, and the categories are then one-hot encoded. All preprocessing steps sit inside one pipeline object, so they are fitted on the training folds only.
+
+\section{Method}
+\subsection{Baseline ensemble}
+The baseline has three learners: Gaussian Naive Bayes, a Random Forest with 100 trees (maximum depth 12, at least five samples per leaf) and a linear Support Vector Classifier with $C=1$. The final label is the majority vote of the three. SMOTE \cite{chawla2002} oversamples the minority class. It is placed inside the pipeline of the imbalanced-learn library \cite{lemaitre2017}, so synthetic samples are created from training folds only and never reach a test fold. The models come from scikit-learn \cite{pedregosa2011}, and the random seed is fixed at 42.
+
+\subsection{Evaluation protocol}
+We use stratified five-fold cross-validation, which gives an 80/20 split in every fold. For each fold we compute sensitivity, specificity, positive predictive value (PPV), negative predictive value (NPV), F1 and the area under the ROC curve (AUC), and we report the mean and standard deviation over the five folds. Because the ensemble uses a hard vote, the AUC is computed from predicted labels. In that case it equals the mean of sensitivity and specificity, so a value of 0.5 means that the classifier does no better than guessing.
+
+\subsection{Recommendation layer}
+The recommendation layer is the novel part of this work. It runs after every prediction and uses only the values the user entered. It never looks at the model, so it adds no training cost and cannot be affected by model error.
+
+\textit{Modifiable factors.} Of the 37 inputs we selected 16 that a person can change: 13 numeric factors and three categorical ones (smoking, alcohol and exercise type). Factors such as age, gender, family history, income and occupation are excluded on purpose, since advice about them would be useless.
+
+\textit{Rules.} Each numeric factor has one of three rule types. For a \textit{lower is better} factor with target $g$ and severe threshold $h$, a value $v \le g$ is healthy, $g < v < h$ is flagged as medium and $v \ge h$ as high. A \textit{higher is better} factor mirrors this with a target $g$ and a poor threshold $p$. A \textit{range} factor has a healthy band $[l,u]$ and severe limits on both sides. Each categorical factor maps a category directly to a severity. Table~\ref{tab:rules} gives the thresholds and their sources.
+
+\textit{Ranking.} Every flagged factor receives a score
+\begin{equation}
+s = 100\,r + 10\,\min(d,5),
+\end{equation}
+where $r$ is 3, 2 or 1 for high, medium or low severity and $d$ is the relative distance of the value from its target, for example $d=(v-g)/g$ for a lower is better factor. Categorical factors use a fixed second term of 5. The severity term always dominates, and the distance term orders factors of equal severity. Suggestions are returned in descending order of $s$.
+
+\textit{Output.} Each suggestion contains the factor, the user's value, the target, the severity, a one-line statement of the problem and a concrete action. A summary line counts the suggestions and the high priority ones. If nothing is flagged but the model predicts \textit{diseased}, the summary says that factors outside lifestyle, such as age or family history, may be responsible.
+
+\begin{table}[!t]
+\caption{Rules of the recommendation layer}
+\label{tab:rules}
+\centering
+\begin{tabular}{@{}llll@{}}
+\toprule
+Factor & Healthy target & Severe at & Source \\
+\midrule
+BMI (kg/m$^2$) & 18.5 to 24.9 & $\ge 30$ or $\le 16$ & \cite{who2000} \\
+Waist (cm) & $\le 94$ & $\ge 102$ & \cite{who2000} \\
+Blood pressure (mmHg) & $\le 120$ & $\ge 130$ & \cite{whelton2018} \\
+Resting heart rate (bpm) & $\le 80$ & $\ge 100$ & project \\
+Cholesterol (mg/dL) & $\le 200$ & $\ge 240$ & \cite{ncep2001} \\
+Fasting glucose (mg/dL) & $\le 100$ & $\ge 126$ & \cite{ada2021} \\
+Activity (h/week) & $\ge 2.5$ & $< 1.0$ & \cite{bull2020} \\
+Daily steps & $\ge 8000$ & $< 5000$ & project \\
+Sleep (h/night) & 7 to 9 & $\le 5$ or $\ge 10.5$ & \cite{hirshkowitz2015} \\
+Screen time (h/day) & $\le 6$ & $\ge 9$ & project \\
+Sugar (g/day) & $\le 50$ & $\ge 90$ & \cite{who2015} \\
+Water (L/day) & $\ge 2.0$ & $< 1.2$ & project \\
+Stress (0 to 10) & $\le 4$ & $\ge 7$ & project \\
+Smoking & none & heavy & \cite{dagostino2008} \\
+Alcohol & none & regular & project \\
+Exercise type & any & none (medium) & \cite{bull2020} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Rows marked ``project'' use conservative values chosen by us where no single guideline number applies. They are easy to change, because all rules live in one small file.
+
+\section{System Design}
+The system has three services, shown in Fig.~\ref{fig:arch}. The browser only talks to the front end. The front end forwards API calls to the PHP service, and the PHP service is the only one that can reach the model.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[
+  box/.style={draw, rounded corners=2pt, minimum width=2.25cm, minimum height=1.05cm, align=center, font=\footnotesize},
+  arr/.style={-{Stealth[length=2mm]}, thick},
+  node distance=0.55cm]
+\node[box] (fe) {Front end\\Angular + nginx\\port 80};
+\node[box, right=of fe] (php) {PHP API\\PHP 8.3 + Apache\\\texttt{/api/*}};
+\node[box, right=of php] (ml) {Model service\\Python + Flask\\internal only};
+\node[font=\footnotesize, above=0.55cm of fe] (user) {Browser};
+\draw[arr] (user) -- (fe);
+\draw[arr] (fe) -- (php);
+\draw[arr] (php) -- (ml);
+\node[draw, dashed, rounded corners=3pt, inner sep=5pt, fit=(fe)(php)(ml), label={[font=\footnotesize]below:Docker Compose network}] {};
+\end{tikzpicture}
+\caption{Three-container architecture. The front end is the public entry point and the model service has no published port.}
+\label{fig:arch}
+\end{figure}
+
+\textit{Front end.} A single Angular page shows the 37 inputs in groups, validates ranges before sending and displays the label, the three votes and the suggestions as colour-coded cards ordered by priority. It is built in one container stage and served by nginx in a second, smaller stage. nginx also proxies every request under \texttt{/api} to the PHP service, so the page and the API share one address and no cross-origin setup is needed in production.
+
+\textit{PHP API.} The course requires a PHP back end. We gave it a clear job: it is the public API. It handles routing, CORS headers and a first check of the request body (valid JSON object, safe feature names, size limit), then forwards the request to the model service and returns the answer. It offers five routes: \texttt{ping}, \texttt{health}, \texttt{schema}, \texttt{metrics} and \texttt{predict}. If the model service cannot be reached it answers with HTTP~503 and never exposes an internal error.
+
+\textit{Model service.} A small Flask application loads the trained pipeline once at start. For each request it checks every value against the stored schema (type, range, allowed category), predicts, collects the vote of each learner and calls the recommendation layer. Invalid input is rejected with HTTP~400 and a list of the problems.
+
+Separating the PHP API from the model keeps each part small and lets us test and replace them on their own. It also means the model, which is the only part with heavy dependencies, is never reachable from outside.
+
+\section{Reproducibility and DevOps Pipeline}
+This section describes how the system is tested, packaged, deployed and configured. Table~\ref{tab:pipeline} summarises the stages.
+
+\begin{table}[!t]
+\caption{Pipeline stages and their evidence}
+\label{tab:pipeline}
+\centering
+\begin{tabular}{@{}p{1.75cm}p{2.5cm}p{3.3cm}@{}}
+\toprule
+Stage & Tool & What is checked \\
+\midrule
+Version control & Git, GitHub, pull requests & Feature branches merged into \texttt{main} only after checks pass \\
+Back end CI & GitHub Actions & PHP lint and unit checks, Python tests \\
+Front end CI & GitHub Actions & Angular unit tests and production build \\
+Integration & GitHub Actions, Docker Compose & Full path from page to model inside containers \\
+Packaging & Docker, multi-stage builds & One image per service, health checks \\
+Deployment & AWS EC2, Ubuntu 24.04 & Same Compose file, public HTTP on port 80 \\
+Configuration & Ansible & Monitoring tools in all containers, idempotent \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Version control}
+All work is kept in one public GitHub repository. New work is done on feature branches and enters \texttt{main} through pull requests. Secrets and local settings are kept out of the repository by a \texttt{.gitignore} file, and an \texttt{.env.example} file documents the three settings that can be changed (web port, API port and allowed origin).
+
+\subsection{Continuous integration}
+We use three workflows. \textit{Backend CI} runs only when back end files change. It lints every PHP file, runs the PHP unit checks and runs the Python tests against the committed model. \textit{Frontend CI} runs only when front end files change. It runs the Angular unit tests and a production build. Because the two are separate, a red result points directly at the part that broke. \textit{Integration E2E} runs on every push and pull request to \texttt{main}. It builds the three images, starts them with Docker Compose, waits for the health checks and then calls the system from outside: it loads the page, reads the API health, sends a real prediction through the front end proxy and confirms that invalid input is rejected with HTTP~400. A fourth workflow publishes the images to the GitHub container registry after the integration workflow succeeds.
+
+\subsection{Containers}
+Each service has its own Dockerfile and \texttt{.dockerignore}. All three use multi-stage builds. The front end image is built with Node and then copied into a plain nginx image, so the final image contains no build tools. The PHP image first lints and tests the code in a command-line stage, and the build stops if a check fails; only then is the code copied into the Apache stage. The Python image installs its packages in a builder stage and copies them into a slim runtime. One \texttt{compose.yaml} file defines the three services, their health checks and their start order. The whole system starts with
+\begin{center}
+\texttt{docker compose up --build}
+\end{center}
+and no language runtime has to be installed on the host.
+
+\subsection{Cloud deployment}
+The same Compose file is used on AWS. We launched one EC2 instance of type \texttt{t3.micro} with Ubuntu Server 24.04 LTS and a 20~GiB volume. The security group allows SSH on port 22 and HTTP on port 80. On the instance we added a 2~GB swap file, because the instance has 1~GiB of memory and the image builds need more, installed Docker and the Compose plugin from the Ubuntu packages, cloned the repository, set the web port to 80 and started the stack. Nothing in the application was changed for the cloud. The front end calls the API on its own address, so it works behind any public IP or DNS name.
+
+\subsection{Configuration with Ansible}
+Runtime configuration of the containers is automated with Ansible \cite{hochstein2017}. The inventory lists the three running containers in two groups, front end and back end, and connects to them through the Docker connection plugin, so no SSH server is needed inside a container. The playbook \texttt{install\_monitoring.yml} installs \texttt{htop}, \texttt{procps} and \texttt{curl} in every container and then prints their versions as proof. The nginx and PHP images contain no Python, which ordinary Ansible modules require, so the tasks use the \texttt{raw} module with an explicit test: packages are installed only when they are missing, and the task reports a change only when it actually installed something. The same task works with \texttt{apk} on the Alpine-based front end and with \texttt{apt} on the two Debian-based containers.
+
+\subsection{How to reproduce}
+A reader needs only Git and Docker. Cloning the repository and running the Compose command above gives the running system on port 8080. The training script regenerates the model and the metrics file from the dataset with a fixed seed. The test commands used by the workflows are listed in the repository README, and the workflow files themselves are the exact record of what was run.
+
+\section{Results}
+\subsection{Classifier}
+Table~\ref{tab:cv} gives the cross-validated results and Fig.~\ref{fig:bars} shows the three main measures.
+
+\begin{table*}[!t]
+\caption{Five-fold cross-validated results (mean $\pm$ standard deviation)}
+\label{tab:cv}
+\centering
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model & Sensitivity & Specificity & PPV & NPV & F1 & AUC \\
+\midrule
+Ensemble (majority vote) & $0.169 \pm 0.006$ & $0.832 \pm 0.006$ & $0.300 \pm 0.005$ & $0.701 \pm 0.001$ & $0.216 \pm 0.005$ & $0.500 \pm 0.002$ \\
+Naive Bayes & $0.243 \pm 0.005$ & $0.757 \pm 0.003$ & $0.299 \pm 0.006$ & $0.701 \pm 0.002$ & $0.268 \pm 0.005$ & $0.500 \pm 0.003$ \\
+Random Forest & $0.000 \pm 0.000$ & $1.000 \pm 0.000$ & $0.000 \pm 0.000$ & $0.701 \pm 0.000$ & $0.000 \pm 0.000$ & $0.500 \pm 0.000$ \\
+Linear SVC & $0.495 \pm 0.007$ & $0.508 \pm 0.002$ & $0.300 \pm 0.003$ & $0.702 \pm 0.003$ & $0.374 \pm 0.004$ & $0.501 \pm 0.004$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  ybar, bar width=6pt, width=\columnwidth, height=5.2cm,
+  ymin=0, ymax=1.1, ytick={0,0.25,0.5,0.75,1},
+  symbolic x coords={Ensemble,Naive Bayes,Random Forest,Linear SVC},
+  xtick=data, x tick label style={font=\scriptsize}, y tick label style={font=\scriptsize},
+  enlarge x limits=0.18,
+  legend style={font=\scriptsize, at={(0.5,1.03)}, anchor=south, legend columns=3, draw=none},
+  ymajorgrids, grid style={gray!30}]
+\addplot[fill=black!70] coordinates {(Ensemble,0.169) (Naive Bayes,0.243) (Random Forest,0.000) (Linear SVC,0.495)};
+\addplot[fill=black!35] coordinates {(Ensemble,0.832) (Naive Bayes,0.757) (Random Forest,1.000) (Linear SVC,0.508)};
+\addplot[fill=white] coordinates {(Ensemble,0.500) (Naive Bayes,0.500) (Random Forest,0.500) (Linear SVC,0.501)};
+\legend{Sensitivity, Specificity, AUC}
+\end{axis}
+\end{tikzpicture}
+\caption{Sensitivity, specificity and AUC of the ensemble and its three learners. Every model trades one measure for the other and the AUC stays at 0.5.}
+\label{fig:bars}
+\end{figure}
+
+The result is clear and it is negative. Every model has an AUC of 0.500 or 0.501. The models differ only in where they sit on the trade-off: the Random Forest assigns every test record to the majority class, the linear SVC splits the records almost evenly, and the ensemble lands between them. The PPV of every model that predicts the positive class is 0.300, which is the base rate of 29.9\%. In other words, a record flagged as \textit{diseased} is no more likely to be diseased than a record picked at random.
+
+We checked whether this comes from the pipeline. It does not. The code passes its tests, SMOTE is applied to training folds only, and the standard deviations across folds are very small, which rules out an unlucky split. The explanation is in the data. In our exploratory analysis no input had an absolute correlation with the target above 0.011, and the disease rate was close to 30\% inside every category of every categorical feature. The largest absolute coefficient of the linear SVC, used as a measure of feature importance as in \cite{huang2022}, was 0.023. The target of this dataset behaves as if it were assigned independently of the inputs, so no classifier can learn it.
+
+\subsection{Recommendation layer}
+The layer is deterministic, so we evaluate it by checking its behaviour. Its unit tests confirm that healthy values produce no suggestions, that non-modifiable factors never appear, that severity follows the thresholds in Table~\ref{tab:rules} and that the order follows the score in (1).
+
+Table~\ref{tab:example} shows the output for the sample record that ships with the repository, a 69-year-old woman who exercises but drinks regularly and smokes lightly. The ensemble labelled this record \textit{healthy} with all three votes. The layer still returned seven items, four of them high priority. This is the behaviour we want. A reassuring label should not hide a body mass index of 36.7 or a water intake of 0.7 litres a day.
+
+\begin{table}[!t]
+\caption{Suggestions for the sample record, in returned order}
+\label{tab:example}
+\centering
+\begin{tabular}{@{}llll@{}}
+\toprule
+Factor & User value & Target & Severity \\
+\midrule
+Physical activity & 0.57 h/week & $\ge 2.5$ h/week & high \\
+Water intake & 0.72 L/day & 2 to 2.5 L/day & high \\
+Alcohol & regularly & none or low & high \\
+Body mass index & 36.72 kg/m$^2$ & 18.5 to 24.9 & high \\
+Smoking & light & none & medium \\
+Sugar intake & 74.66 g/day & $< 50$ g/day & medium \\
+Blood glucose & 116.91 mg/dL & $< 100$ mg/dL & medium \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Pipeline}
+The automated checks passed at every stage. The Python test suite has 12 tests covering the API, the recommendation rules and the repository structure. The PHP service has 13 unit checks for routing and input validation, and the Angular application has two component tests. On the pull request that introduced the PHP API and the container files, all four checks, including the end-to-end workflow, passed before the merge.
+
+With Docker Compose the three containers started in the defined order, first on a Windows laptop with Docker Desktop and then on the EC2 instance. In both places the model service and the PHP API passed their health checks before the front end was started. On the instance the page was reachable from the public internet over HTTP on port 80, and a prediction with its suggestions was returned through the full path of front end, PHP API and model service.
+
+The Ansible playbook was then run against the three containers on the instance. It reported \texttt{htop} 3.3.0 in the Alpine-based front end and \texttt{htop} 3.4.1 in the two Debian-based containers, with \texttt{curl} present in all three. A repeated run ended with \texttt{ok=4}, \texttt{changed=0} and \texttt{failed=0} for every container. A second run that changes nothing is the definition of an idempotent playbook.
+
+\section{Discussion}
+\subsection{What the negative result means}
+It would have been easy to hide the classifier result behind a single accuracy figure. The Random Forest has an accuracy of about 70\% simply because 70\% of the records are healthy. We report AUC, sensitivity and PPV instead, because they show the real situation. The lesson for practice is that a pipeline can be correct in every step and still produce a model with no value, and only a proper evaluation protocol reveals it. We believe that publishing this openly is more useful than tuning until one metric looks good.
+
+\subsection{Why the recommendation layer still works}
+The layer was designed to add meaning to a label. On this dataset it turned out to do more: it is the part of the output that the user can trust. Its advice depends only on the user's own numbers and on published targets, so it has the same quality whether the classifier is strong, weak or wrong. This independence is a design choice in line with the argument for transparent models in \cite{rudin2019}. It also has a cost. The layer does not learn, it treats factors one at a time and it cannot weigh one factor against another for a given person.
+
+\subsection{What the pipeline adds}
+The DevOps work changed how the project could be checked. Separate workflows meant that a failing PHP check never blocked front end work. The end-to-end workflow caught the kind of error that unit tests miss, such as a wrong proxy path between containers. Using one Compose file on the laptop, in CI and on EC2 removed the usual differences between environments, which matches the experience reported in \cite{boettiger2015}. Moving to the cloud took a handful of commands and no code change.
+
+\subsection{Limitations}
+The classifier has no predictive value on this dataset, and the system must not be used for any medical decision. The dataset appears to be synthetic, so the results say nothing about real populations. Five rule thresholds are our own conservative choices and not guideline values. The recommendation layer has been verified by tests but not evaluated with users or clinicians. The deployment uses plain HTTP on a single small instance, without TLS, a domain name or autoscaling. Packages installed by Ansible live in the running containers and are lost when a container is recreated; a permanent change belongs in the image.
+
+\section{Conclusion}
+We rebuilt a published ensemble for health risk classification, added a rule-based layer that turns each prediction into ranked lifestyle actions, and delivered the whole system through a tested, containerised and automated pipeline that runs on a laptop and on AWS in the same way. The classifier does not beat chance on the chosen dataset, and we have shown why. The recommendation layer and the pipeline do not depend on that result and are the lasting contributions of the project.
+
+Future work has three directions. The first is to repeat the study on a dataset with real clinical outcomes, where the ensemble can be judged fairly. The second is to combine the fixed rules with model-based explanations such as SHAP \cite{lundberg2017}, so that advice reflects both guidelines and the model. The third is to harden the deployment with HTTPS, a domain name and infrastructure defined as code.
+
+\section*{Data and Code Availability}
+All source code, tests, Dockerfiles, workflow files, the Ansible playbook, the trained model, the metrics file and the \LaTeX{} source of this paper are in the public repository \url{https://github.com/kashan-2005/DevOps-Lab}. The dataset is public; the full file is 53~MB and is therefore not stored in the repository, which contains a one-row sample and the script that retrains the model from the full file.
+
+\bibliographystyle{IEEEtran}
+\bibliography{refs}
+
+\end{document}
