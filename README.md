@@ -183,6 +183,12 @@ sudo ansible-playbook -i inventory.ini install_monitoring.yml   # 2nd run: chang
 The second run reports `changed=0` for every container, which proves the playbook is idempotent:
 it only installs what is missing and never repeats work.
 
+## Research paper
+
+The manuscript is in `paper/`: `main.tex` and `refs.bib` (IEEE journal format, ready for Overleaf)
+and the compiled `main.pdf`. It includes a "Reproducibility and DevOps Pipeline" section that
+describes the CI workflows, the containers, the AWS EC2 deployment and the Ansible playbook.
+
 ## Project layout
 
 ```
@@ -192,6 +198,7 @@ php-api/   PHP backend API: public/index.php (routes), src/helpers.php, tests/ru
 frontend/  Angular 22 app (src/app/...), Dockerfile, nginx.conf
 data/      sample_inputs.csv (1 row)          docs/   model_metrics.json
 ansible/   inventory.ini, install_monitoring.yml, ansible.cfg
+paper/     main.tex, refs.bib, main.pdf (research paper)
 compose.yaml, .env.example, docker_start.bat, docker_stop.bat
 .github/workflows/  backend-ci.yml, frontend-ci.yml, integration-e2e.yml, cd.yml, pages.yml
 ```
