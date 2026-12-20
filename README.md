@@ -164,6 +164,25 @@ docker compose ps
    URL has to be changed.
 5. Stop the instance after the demo so it does not cost money.
 
+## Ansible automation (runtime configuration of the containers)
+
+`ansible/inventory.ini` lists the three running containers and `ansible/install_monitoring.yml`
+installs monitoring tools (`htop`, `procps`, `curl`) inside each of them and verifies the result.
+Ansible reaches the containers with `docker exec` (the `community.docker.docker` connection), so no
+SSH server is needed inside them.
+
+Run on the EC2 server (or any machine where the stack is running):
+
+```bash
+sudo apt-get install -y ansible
+cd ansible
+sudo ansible-playbook -i inventory.ini install_monitoring.yml   # 1st run: changed=1 per container
+sudo ansible-playbook -i inventory.ini install_monitoring.yml   # 2nd run: changed=0 (idempotent)
+```
+
+The second run reports `changed=0` for every container, which proves the playbook is idempotent:
+it only installs what is missing and never repeats work.
+
 ## Project layout
 
 ```
@@ -172,6 +191,7 @@ backend/   Python ML service: app.py, recommendations.py (novelty), train_model.
 php-api/   PHP backend API: public/index.php (routes), src/helpers.php, tests/run.php, Dockerfile
 frontend/  Angular 22 app (src/app/...), Dockerfile, nginx.conf
 data/      sample_inputs.csv (1 row)          docs/   model_metrics.json
+ansible/   inventory.ini, install_monitoring.yml, ansible.cfg
 compose.yaml, .env.example, docker_start.bat, docker_stop.bat
 .github/workflows/  backend-ci.yml, frontend-ci.yml, integration-e2e.yml, cd.yml, pages.yml
 ```
